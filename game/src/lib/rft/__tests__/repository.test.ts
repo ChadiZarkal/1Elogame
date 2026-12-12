@@ -12,7 +12,11 @@ const { base, requete, rpc } = vi.hoisted(() => {
   // `@/lib/supabase` lit ces variables au chargement : sans elles, il refuse de créer un client.
   process.env.NEXT_PUBLIC_SUPABASE_URL = 'http://base.factice';
   process.env.SUPABASE_SERVICE_ROLE_KEY = 'cle-factice';
-  const base = { appels: new Map<string, number>(), sansMigration: false };
+  const base = {
+    appels: new Map<string, number>(),
+    sansMigration: false,
+    insertions: [] as Array<{ table: string; valeur: unknown }>,
+  };
 
   function compter(cle: string) {
     base.appels.set(cle, (base.appels.get(cle) ?? 0) + 1);
@@ -31,6 +35,9 @@ const { base, requete, rpc } = vi.hoisted(() => {
             { id: 'a2', question_id: 'q1', position: 1, text: 'Non', points: 0, humor_message: null },
           ],
         };
+      case 'rft_runs':
+        // La partie partagée « ABC » : ses réponses rangées dans un tableau.
+        return { data: { id: 'run', score: 10, sex: 'femme', age: '19-22', reponses: ['a1', 'inconnue'] } };
       case 'rft_verdicts':
         return { data: [{ id: 'v', min_score: 0, emoji: null, title: 'Verdict', subtitle: null }] };
       case 'rft_answer_counts':
@@ -53,7 +60,7 @@ const { base, requete, rpc } = vi.hoisted(() => {
       eq: () => b,
       single: () => b,
       maybeSingle: () => b,
-      insert: () => { op = 'insert'; return b; },
+      insert: (valeur: unknown) => { op = 'insert'; base.insertions.push({ table, valeur }); return b; },
       delete: () => { op = 'delete'; return b; },
       then: (ok: (r: Reponse) => unknown, ko?: (e: unknown) => unknown) => {
         compter(`${table}:${op}`);
@@ -95,6 +102,7 @@ describe('enregistrerPartie sous un pic', () => {
   beforeEach(() => {
     vi.resetModules();
     base.appels.clear();
+    base.insertions.length = 0;
     base.sansMigration = false;
     vi.spyOn(console, 'error').mockImplementation(() => {});
   });
@@ -104,7 +112,8 @@ describe('enregistrerPartie sous un pic', () => {
     await Promise.all(Array.from({ length: 50 }, () => enregistrerPartie(partie)));
 
     expect(base.appels.get('rft_runs:insert')).toBe(50);
-    expect(base.appels.get('rft_run_answers:insert')).toBe(50);
+    // Les réponses partent avec la partie (migration 035), plus en lignes à part.
+    expect(base.appels.get('rft_run_answers:insert')).toBeUndefined();
     expect(base.appels.get('rft_questions:select')).toBe(1);
     expect(base.appels.get('rft_answers:select')).toBe(1);
     expect(base.appels.get('rpc:rft_distribution')).toBe(1);
@@ -146,5 +155,34 @@ describe('enregistrerPartie sous un pic', () => {
     await supprimerVerdict('v');
     await enregistrerPartie(partie);
     expect(base.appels.get('rft_questions:select')).toBe(2);
+  });
+});
+
+describe('les réponses rangées dans la partie (migration 035)', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    base.appels.clear();
+    base.insertions.length = 0;
+    base.sansMigration = false;
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  it('enregistre les réponses choisies dans la ligne de la partie', async () => {
+    const { enregistrerPartie } = await import('@/lib/rft/repository');
+    await enregistrerPartie(partie);
+
+    const insertion = base.insertions.find((i) => i.table === 'rft_runs');
+    expect(insertion?.valeur).toEqual(expect.objectContaining({ reponses: ['a1'], sex: 'femme' }));
+    expect(base.insertions.some((i) => i.table === 'rft_run_answers')).toBe(false);
+  });
+
+  it('relit une partie partagée depuis son tableau, question retrouvée par la réponse', async () => {
+    const { lireResultatParCode } = await import('@/lib/rft/repository');
+    const resultat = await lireResultatParCode('ABC');
+
+    expect(resultat?.score).toBe(10);
+    // « a1 » appartient à « q1 » ; la réponse inconnue du questionnaire est ignorée.
+    expect(resultat?.highlights).toEqual([expect.objectContaining({ reponse: 'Oui' })]);
+    expect(base.appels.get('rft_run_answers:select')).toBeUndefined();
   });
 });

@@ -755,29 +755,25 @@ export async function enregistrerPartie(s: Soumission): Promise<Resultat> {
   const supabase = await client();
   const code = codePartage();
 
-  const ligne = { score, sex: s.sexe, age: s.age, duration_ms: s.dureeMs, share_code: code };
-  let { data: run, error: erreurRun } = await supabase
-    .from('rft_runs')
-    .insert({ ...ligne, pari: s.pari ?? null })
-    .select('id')
-    .single();
+  // Les réponses voyagent avec la partie, dans un seul tableau : un déclencheur
+  // les compte dans `rft_answer_counts` à l'insertion (migration 035). Une ligne
+  // par réponse, comme avant, coûtait dix fois plus de place.
+  const ligne = {
+    score,
+    sex: s.sexe,
+    age: s.age,
+    duration_ms: s.dureeMs,
+    share_code: code,
+    reponses: choix.map((c) => c.answerId),
+  };
+  let { error: erreurRun } = await supabase.from('rft_runs').insert({ ...ligne, pari: s.pari ?? null });
   // Sans la colonne `pari` (migration 029 pas encore jouée), la partie compte
   // quand même : on l'enregistre sans son pari plutôt que de la perdre.
   if (erreurRun && /pari/.test(erreurRun.message)) {
     console.error('[RFT] Colonne pari absente, partie enregistrée sans pari :', erreurRun.message);
-    ({ data: run, error: erreurRun } = await supabase.from('rft_runs').insert(ligne).select('id').single());
+    ({ error: erreurRun } = await supabase.from('rft_runs').insert(ligne));
   }
   verifier(erreurRun, 'Enregistrement de la partie');
-  const runId = (run as { id: string }).id;
-
-  if (choix.length > 0) {
-    const { error } = await supabase.from('rft_run_answers').insert(
-      choix.map((c) => ({ run_id: runId, question_id: c.questionId, answer_id: c.answerId })),
-    );
-    // Un échec ici fausse les statistiques futures sans rien casser pour ce
-    // joueur : on le signale dans les journaux, on ne perd pas son résultat.
-    if (error) console.error('[RFT] Réponses de partie non enregistrées :', error.message);
-  }
 
   const { brutes, parts, paris } = await agreger(score, s.sexe, s.age, choix, 'nouvelle');
   return { ...composer(ctx, choix, brutes, parts, code, profil), paris };
@@ -797,27 +793,30 @@ export async function lireResultatParCode(code: string): Promise<Resultat | null
 
   const { data: run, error } = await supabase
     .from('rft_runs')
-    .select('id, score, sex, age')
+    .select('id, score, sex, age, reponses')
     .eq('share_code', code)
     .maybeSingle();
   verifier(error, 'Lecture de la partie partagée');
   if (!run) return null;
 
-  const partie = run as { id: string; score: number; sex: string | null; age: string | null };
+  const partie = run as {
+    id: string;
+    score: number;
+    sex: string | null;
+    age: string | null;
+    reponses: string[] | null;
+  };
 
-  const { data: reponses, error: erreurReponses } = await supabase
-    .from('rft_run_answers')
-    .select('question_id, answer_id')
-    .eq('run_id', partie.id);
-  verifier(erreurReponses, 'Lecture des réponses de la partie');
-
+  // Le tableau ne garde que les réponses : chacune n'appartient qu'à une
+  // question, on la retrouve dans le questionnaire.
   const ctx = await contexte();
+  const questionDe = new Map(ctx.questions.flatMap((q) => q.reponses.map((r) => [r.id, q.id] as const)));
   const choix = resoudre(
     ctx.questions,
-    ((reponses ?? []) as Array<{ question_id: string; answer_id: string }>).map((r) => ({
-      questionId: r.question_id,
-      answerId: r.answer_id,
-    })),
+    (partie.reponses ?? []).flatMap((answerId) => {
+      const questionId = questionDe.get(answerId);
+      return questionId ? [{ questionId, answerId }] : [];
+    }),
   );
 
   // Le score relu, et non recalculé : une question dont le barème a changé
