@@ -264,8 +264,6 @@ describe('gameStore', () => {
         },
       });
 
-      // Mock both preload + vote fetch (preload fires first)
-      mockDuelResponse();
       mockVoteResponse();
 
       const store = useGameStore.getState();
@@ -290,7 +288,6 @@ describe('gameStore', () => {
         },
       });
 
-      mockDuelResponse(); // preload (fires first via fetchNextDuel)
       mockVoteResponse({
         winner: { id: 'a1', percentage: 72, participations: 50, rank: 3, totalElements: 40 },
       });
@@ -336,7 +333,6 @@ describe('gameStore', () => {
         duelCount: 5,
       });
 
-      mockDuelResponse(); // preload first
       mockVoteResponse();
 
       const store = useGameStore.getState();
@@ -355,20 +351,104 @@ describe('gameStore', () => {
         },
       });
 
-      mockDuelResponse(); // preload (fires first via fetchNextDuel)
       // Vote fails
       mockFetch.mockResolvedValueOnce({
         ok: false,
         json: async () => ({ error: { message: 'Server error' } }),
       });
+      // Repli : le duel d'après est demandé à part.
+      mockDuelResponse({ elementA: { id: 'a9', texte: 'A9', categorie: 'quotidien' } });
 
       const store = useGameStore.getState();
       await store.submitVote('a1', 'b1');
+      await vi.waitFor(() => expect(useGameStore.getState().nextDuel?.elementA.id).toBe('a9'));
 
       const state = useGameStore.getState();
       // Should still show result (optimistic), no error set
       expect(state.showingResult).toBe(true);
       expect(state.error).toBeNull();
+      expect(String(mockFetch.mock.calls[1][0])).toMatch(/^\/api\/duel/);
+    });
+
+    // Une requête par duel au lieu de deux (Vercel facture chaque requête).
+    it('demande le duel d’après avec le vote, en une seule requête', async () => {
+      useGameStore.setState({
+        profile: { sex: 'homme', age: '19-22' },
+        hasProfile: true,
+        currentDuel: {
+          elementA: { id: 'a1', texte: 'A', categorie: 'sexe' },
+          elementB: { id: 'b1', texte: 'B', categorie: 'quotidien' },
+        },
+      });
+      const suivant = {
+        elementA: { id: 'a2', texte: 'A2', categorie: 'quotidien' },
+        elementB: { id: 'b2', texte: 'B2', categorie: 'quotidien' },
+        allExhausted: false,
+      };
+      const resultat = mockVoteResponse();
+      mockFetch.mockReset();
+      mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ data: { ...resultat, suivant } }) });
+
+      await useGameStore.getState().submitVote('a1', 'b1');
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      const [url, init] = mockFetch.mock.calls[0];
+      expect(url).toBe('/api/vote');
+      const corps = JSON.parse(init.body);
+      expect(typeof corps.suivant).toBe('string');
+      expect(new URLSearchParams(corps.suivant).get('age')).toBe('19-22');
+
+      const state = useGameStore.getState();
+      expect(state.nextDuel?.elementA.id).toBe('a2');
+      // Le duel d'après n'a rien à faire dans le résultat affiché.
+      expect(state.lastResult).not.toHaveProperty('suivant');
+      expect(state.lastResult?.winner.percentage).toBe(65);
+
+      // Passer au duel d'après ne déclenche aucune requête.
+      useGameStore.getState().showNextDuel();
+      expect(useGameStore.getState().currentDuel?.elementA.id).toBe('a2');
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('attend le duel rapporté par le vote quand le joueur passe avant la réponse', async () => {
+      useGameStore.setState({
+        profile: { sex: 'homme', age: '19-22' },
+        hasProfile: true,
+        currentDuel: {
+          elementA: { id: 'a1', texte: 'A', categorie: 'sexe' },
+          elementB: { id: 'b1', texte: 'B', categorie: 'quotidien' },
+        },
+      });
+      let repondre: (v: unknown) => void = () => {};
+      mockFetch.mockReturnValueOnce(new Promise((r) => { repondre = r; }));
+
+      const vote = useGameStore.getState().submitVote('a1', 'b1');
+      useGameStore.getState().showNextDuel();
+
+      // Pas de seconde requête : on attend celle du vote.
+      expect(useGameStore.getState().currentDuel).toBeNull();
+      expect(useGameStore.getState().isLoadingDuel).toBe(true);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+
+      repondre({
+        ok: true,
+        json: async () => ({ data: {
+          winner: { id: 'a1', percentage: 60, participations: 3 },
+          loser: { id: 'b1', percentage: 40, participations: 3 },
+          streak: { matched: true, current: 1 },
+          suivant: {
+            elementA: { id: 'a3', texte: 'A3', categorie: 'quotidien' },
+            elementB: { id: 'b3', texte: 'B3', categorie: 'quotidien' },
+            allExhausted: false,
+          },
+        } }),
+      });
+      await vote;
+
+      const state = useGameStore.getState();
+      expect(state.currentDuel?.elementA.id).toBe('a3');
+      expect(state.isLoadingDuel).toBe(false);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -395,14 +475,13 @@ describe('gameStore', () => {
         showingResult: true,
       });
 
-      // Mock the preload fetch triggered by showNextDuel
-      mockDuelResponse();
-
       const store = useGameStore.getState();
       store.showNextDuel();
 
       const state = useGameStore.getState();
       expect(state.currentDuel).toEqual(nextDuel);
+      // Plus de préchargement ici : le duel d'après viendra avec le vote.
+      expect(mockFetch).not.toHaveBeenCalled();
       expect(state.nextDuel).toBeNull();
       expect(state.lastResult).toBeNull();
       expect(state.showingResult).toBe(false);

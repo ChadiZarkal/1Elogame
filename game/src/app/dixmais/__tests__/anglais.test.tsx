@@ -314,7 +314,8 @@ describe('It’s a 10 but… — la manche en anglais', () => {
     expect(result.current.phase).toBe('verdict');
     const fin = result.current.history[0].fin;
     expect(`${fin.title} ${fin.subtitle}`).not.toMatch(FRANCAIS);
-    expect(appels.filter((u) => u.startsWith('/api/dixmais/note'))).toHaveLength(7);
+    // Les sept notes du profil partent ensemble, en une requête.
+    expect(appels.filter((u) => u.startsWith('/api/dixmais/note'))).toHaveLength(1);
   });
 
   it('reconnaît un profil féminin en anglais', () => {

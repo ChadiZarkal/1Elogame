@@ -168,6 +168,55 @@ interface GameState {
 // AbortController for in-flight duel fetch requests
 let fetchAbortController: AbortController | null = null;
 
+/*
+ * LE DUEL D'APRÈS ARRIVE AVEC LE VOTE (2026-12-13)
+ *   Chaque duel coûtait deux requêtes : `/api/vote`, puis `/api/duel` pour
+ *   précharger la suite. Vercel facture chaque requête et a mis le compte en
+ *   pause pour dépassement. Le vote joint maintenant les paramètres du duel
+ *   d'après (`suivant`) et la réponse le rapporte : une requête par duel.
+ *   `/api/duel` ne sert plus qu'au premier duel d'une partie, et de repli.
+ */
+/** Jeton du vote en vol qui rapportera le duel d'après, ou null. */
+let voteAvecSuivant: number | null = null;
+/** Le joueur est passé au duel suivant avant la réponse du vote : il attend ce jeton. */
+let attenteSuivant: number | null = null;
+let compteurVotes = 0;
+/** Au-delà, le joueur qui attend le duel d'après le demande lui-même. */
+const ATTENTE_SUIVANT_MAX_MS = 5000;
+
+/** Une nouvelle partie, un autre mode : le duel rapporté par un vote en vol ne vaut plus. */
+function oublierSuivant() {
+  voteAvecSuivant = null;
+  attenteSuivant = null;
+}
+
+/** Les paramètres de choix du duel, partagés par `/api/duel` et le vote (`suivant`). */
+function parametresDuel(gameMode: GameModeSelection, profile: PlayerProfile | null): URLSearchParams {
+  const seenDuels = getSeenDuelsString();
+  const recentElements = getRecentElementIdsString();
+  const appearances = getElementAppearancesString();
+
+  const params = new URLSearchParams();
+  if (seenDuels) params.set('seenDuels', seenDuels);
+  if (recentElements) params.set('recentElements', recentElements);
+  if (appearances) params.set('appearances', appearances);
+  // Transmis pour que le serveur écarte le contenu réservé aux majeurs.
+  if (profile?.age) params.set('age', profile.age);
+  if (gameMode.mode === 'thematique' && gameMode.categories && gameMode.categories.length > 0) {
+    // Pick a random category from selected ones for variety
+    const cats = gameMode.categories;
+    params.set('category', cats[Math.floor(Math.random() * cats.length)]);
+  } else if (gameMode.mode === 'thematique' && gameMode.category) {
+    params.set('category', gameMode.category);
+  }
+  // Sous `/en`, les comportements arrivent traduits. La langue est celle
+  // de l'adresse : la partie (et ses votes) est la même dans les deux.
+  if (typeof window !== 'undefined' && langueDuChemin(window.location.pathname) === 'en') {
+    params.set('lang', 'en');
+  }
+  return params;
+}
+
 export const useGameStore = create<GameState>((set, get) => ({
   // Initial state
   profile: null,
@@ -220,6 +269,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   
   // Clear profile and session
   clearProfile: () => {
+    oublierSuivant();
     clearSession();
     set({ profile: null, hasProfile: false, ...INITIAL_GAME_STATE });
   },
@@ -238,38 +288,7 @@ export const useGameStore = create<GameState>((set, get) => ({
     const { signal } = fetchAbortController;
     
     try {
-      const seenDuels = getSeenDuelsString();
-      const recentElements = getRecentElementIdsString();
-      const appearances = getElementAppearancesString();
-      
-      // Construire les paramètres avec le mode de jeu
-      const params = new URLSearchParams();
-      if (seenDuels) {
-        params.set('seenDuels', seenDuels);
-      }
-      if (recentElements) {
-        params.set('recentElements', recentElements);
-      }
-      if (appearances) {
-        params.set('appearances', appearances);
-      }
-      // Transmis pour que le serveur écarte le contenu réservé aux majeurs.
-      if (profile?.age) {
-        params.set('age', profile.age);
-      }
-      if (gameMode.mode === 'thematique' && gameMode.categories && gameMode.categories.length > 0) {
-        // Pick a random category from selected ones for variety
-        const cats = gameMode.categories;
-        const picked = cats[Math.floor(Math.random() * cats.length)];
-        params.set('category', picked);
-      } else if (gameMode.mode === 'thematique' && gameMode.category) {
-        params.set('category', gameMode.category);
-      }
-      // Sous `/en`, les comportements arrivent traduits. La langue est celle
-      // de l'adresse : la partie (et ses votes) est la même dans les deux.
-      if (typeof window !== 'undefined' && langueDuChemin(window.location.pathname) === 'en') {
-        params.set('lang', 'en');
-      }
+      const params = parametresDuel(gameMode, profile);
       
       const queryString = params.toString();
       const url = queryString ? `/api/duel?${queryString}` : '/api/duel';
@@ -373,15 +392,43 @@ export const useGameStore = create<GameState>((set, get) => ({
       }));
     }
     
-    // Preload next duel in parallel with vote submission
+    // Le duel d'après voyage avec le vote (voir `voteAvecSuivant`).
     // In party mode, only preload if we haven't reached the limit
     const shouldPreload = partyActive && partyConfig
       ? newDuelCount < partyConfig.size
       : true;
-    if (!get().nextDuel && shouldPreload) {
-      get().fetchNextDuel();
-    }
-    
+    const demanderSuivant = !get().nextDuel && shouldPreload;
+    const jeton = ++compteurVotes;
+    if (demanderSuivant) voteAvecSuivant = jeton;
+
+    /** Range le duel rapporté par le vote, ou retombe sur `/api/duel`. */
+    const recevoirSuivant = (suivant: { elementA?: unknown; elementB?: unknown; allExhausted?: boolean } | null) => {
+      if (voteAvecSuivant !== jeton) return; // partie changée, ou attente abandonnée
+      voteAvecSuivant = null;
+      const attendu = attenteSuivant === jeton;
+      if (attendu) attenteSuivant = null;
+      // Le résultat de ce duel est encore à l'écran.
+      const memeDuel = get().currentDuel === currentDuel && !get().nextDuel;
+
+      if (suivant?.allExhausted) {
+        if (attendu || memeDuel) set({ allDuelsExhausted: true, isLoadingDuel: false });
+        return;
+      }
+      if (suivant?.elementA && suivant.elementB) {
+        const duel = suivant as Duel;
+        if (attendu) set({ currentDuel: duel, isLoadingDuel: false, duelShownAt: Date.now() });
+        else if (memeDuel) set({ nextDuel: duel });
+        return;
+      }
+      // Pas de duel rapporté : on le demande, comme avant.
+      if (attendu) {
+        set({ isLoadingDuel: false });
+        get().fetchNextDuel();
+      } else if (memeDuel) {
+        get().fetchNextDuel();
+      }
+    };
+
     // Fire API call in background — update result when it arrives
     try {
       const response = await fetch('/api/vote', {
@@ -392,10 +439,12 @@ export const useGameStore = create<GameState>((set, get) => ({
           loserId,
           sexe: profile.sex,
           age: profile.age,
+          ...(demanderSuivant ? { suivant: parametresDuel(get().gameMode, profile).toString() } : {}),
         }),
       });
-      
+
       const data = await response.json();
+      if (demanderSuivant) recevoirSuivant(response.ok ? data?.data?.suivant ?? null : null);
 
       if (!response.ok) {
         console.warn('Vote API error:', data.error?.message);
@@ -412,21 +461,25 @@ export const useGameStore = create<GameState>((set, get) => ({
       // Refine with real data (streak correctness, percentages, ranks)
       const realStreak = updateStreak(data.data.streak.matched);
 
+      // `suivant` est déjà rangé ; il n'a rien à faire dans le résultat.
+      const { suivant: _suivant, ...resultat } = data.data;
+      void _suivant;
+
       set({
-        lastResult: data.data,
+        lastResult: resultat,
         streak: realStreak,
         streakEmoji: getStreakEmoji(realStreak),
       });
 
       // ── Party: update with real data ──
       if (get().partyActive) {
-        const correct = data.data.winner.percentage >= 50;
+        const correct = resultat.winner.percentage >= 50;
         set(state => {
           const updatedResults = [...state.partyResults];
           if (updatedResults.length > 0) {
             updatedResults[updatedResults.length - 1] = {
               ...updatedResults[updatedResults.length - 1],
-              result: data.data,
+              result: resultat,
             };
           }
           return {
@@ -437,6 +490,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         });
       }
     } catch (error) {
+      if (demanderSuivant) recevoirSuivant(null);
       // Keep optimistic result — don't disrupt UX for network errors 
       console.warn('Vote submission error:', error instanceof Error ? error.message : error);
     }
@@ -478,6 +532,7 @@ export const useGameStore = create<GameState>((set, get) => ({
     }
     
     if (nextDuel) {
+      // Pas de préchargement ici : le duel d'après viendra avec le vote.
       set({
         currentDuel: nextDuel,
         nextDuel: null,
@@ -485,24 +540,38 @@ export const useGameStore = create<GameState>((set, get) => ({
         showingResult: false,
         duelShownAt: Date.now(),
       });
-      // Start preloading the next one (if party allows)
-      const newCount = get().duelCount;
-      if (!partyActive || !partyConfig || newCount < partyConfig.size) {
-        get().fetchNextDuel();
-      }
     } else {
+      // Le duel affiché s'en va : `fetchNextDuel` range son résultat dans
+      // `nextDuel` tant qu'un duel est à l'écran, et le joueur revoyait
+      // l'ancien.
       set({
+        currentDuel: null,
         lastResult: null,
         showingResult: false,
         duelShownAt: Date.now(),
       });
-      // Fetch new duel
-      get().fetchNextDuel();
+      const jeton = voteAvecSuivant;
+      if (jeton !== null) {
+        // Le vote en vol rapporte le duel d'après : on l'attend plutôt que de
+        // le demander une seconde fois.
+        attenteSuivant = jeton;
+        set({ isLoadingDuel: true });
+        setTimeout(() => {
+          if (attenteSuivant !== jeton) return;
+          attenteSuivant = null;
+          voteAvecSuivant = null;
+          set({ isLoadingDuel: false });
+          get().fetchNextDuel();
+        }, ATTENTE_SUIVANT_MAX_MS);
+      } else {
+        get().fetchNextDuel();
+      }
     }
   },
   
   // Reset the game completely
   resetGame: () => {
+    oublierSuivant();
     clearSession();
     set({
       profile: null,
@@ -525,6 +594,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
     fetchAbortController?.abort();
     fetchAbortController = null;
+    oublierSuivant();
 
     set({
       gameMode: selection,
@@ -542,6 +612,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   // ── Party Mode Actions ──────────────────────────────────────────────
 
   startParty: (config: PartyConfig) => {
+    oublierSuivant();
     const gameModeSelection: GameModeSelection = {
       mode: 'thematique',
       category: config.categories[0] || null,
@@ -563,6 +634,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   },
   
   continueParty: (extraSize: number) => {
+    oublierSuivant();
     const { partyConfig } = get();
     if (!partyConfig) return;
     
