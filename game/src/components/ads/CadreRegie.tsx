@@ -98,15 +98,31 @@ export function CadreRegie({ unit, className = '' }: { unit: NativeAdUnit; class
       observateur.observe(corps);
     };
 
-    const hote = getComputedStyle(iframe);
+    let annule = false;
     iframe.addEventListener('load', suivreLaHauteur);
-    iframe.srcdoc = documentEncart(unit, {
-      couleur: hote.color,
-      police: hote.fontFamily,
-      polices: policesDeLaPage(),
-    });
+
+    /* Le cadre n'est rempli qu'une fois les polices de la page chargées.
+       Rempli tout de suite, il recopiait les `@font-face` pendant que la page
+       téléchargeait encore ses polices : le cadre repartait les chercher en
+       parallèle, sans cache encore disponible. Mesuré le 2026-12-13 sur le
+       Red Flag Test : les deux Agdasima téléchargées deux fois chacune, la
+       police du site deux fois sur l'accueil, soit une à deux requêtes CDN de
+       trop par première visite. Une fois les polices arrivées, le cadre les
+       trouve dans le cache du navigateur (servies pour un an). */
+    const remplir = () => {
+      if (annule) return;
+      const hote = getComputedStyle(iframe);
+      iframe.srcdoc = documentEncart(unit, {
+        couleur: hote.color,
+        police: hote.fontFamily,
+        polices: policesDeLaPage(),
+      });
+    };
+    if (document.fonts?.ready) document.fonts.ready.then(remplir, remplir);
+    else remplir();
 
     return () => {
+      annule = true;
       iframe.removeEventListener('load', suivreLaHauteur);
       observateur?.disconnect();
     };

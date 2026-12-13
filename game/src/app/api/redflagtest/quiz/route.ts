@@ -1,8 +1,6 @@
 import { withApiHandler, apiSuccess } from '@/lib/apiHelpers';
-import { lireQuizPublic, lireVerdictsPublics } from '@/lib/rft/repository';
-import { traduireQuestions, traduireVerdict } from '@/lib/rft/traduction';
+import { chargerQuizPublic } from '@/lib/rft/quizPublic';
 import { langueDe } from '@/lib/i18n/langue';
-import { chargerSiAnglais } from '@/lib/i18n/traductionsBase';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,16 +13,14 @@ export const dynamic = 'force-dynamic';
  *
  * Les verdicts partent avec, car ils ne révèlent rien : un joueur qui lit
  * « à partir de 75 points » n'en déduit pas ce que vaut une réponse.
+ *
+ * Depuis le 2026-12-13, la page du test écrit ce questionnaire dans son HTML
+ * (`lib/rft/quizPublic`) : cette route ne sert plus que de repli, quand la
+ * page n'a pas pu le lire, et aux onglets ouverts sur une version antérieure.
  */
 export const GET = withApiHandler(async (req: Request) => {
   const langue = langueDe(new URL(req.url).searchParams.get('lang'));
-  await chargerSiAnglais('rft', langue);
-  const [quiz, verdicts] = await Promise.all([lireQuizPublic(), lireVerdictsPublics()]);
-  const reponse = apiSuccess({
-    ...quiz,
-    questions: traduireQuestions(quiz.questions, langue),
-    verdicts: verdicts.map((v) => traduireVerdict(v, langue)),
-  });
+  const reponse = apiSuccess(await chargerQuizPublic(langue));
   /* Le même questionnaire pour tout le monde : gardé cinq minutes par le CDN
      de Vercel. Chaque partie lancée appelait la fonction et relisait la base ;
      une question modifiée dans l'admin met au plus ce temps à apparaître. */

@@ -30,6 +30,7 @@ import { NativeAd } from '@/components/ads/NativeAd';
 import type { AgeVotant, SexeVotant } from '@/types/database';
 import type { PlayerProfile } from '@/types/game';
 import { useTextesRft } from './textes';
+import { SYMBOLE_AGE, SYMBOLE_SEXE } from './symboles';
 
 const SEXES: SexeVotant[] = ['homme', 'femme', 'autre'];
 
@@ -60,7 +61,7 @@ export function ProfilStep({ onDemarrer }: { onDemarrer: (profil: PlayerProfile)
           <span className="label-symbol-wrapper">
             {/* eslint-disable-next-line @next/next/no-img-element -- markup de
                 référence ; `flac.css` dimensionne l'icône via .label-symbol. */}
-            <img className="label-symbol" src="/rft/img/symbol-gender.svg" alt="" />
+            <img className="label-symbol" src={SYMBOLE_SEXE} alt="" />
           </span>
           <span className="label-info">
             <span className="label-text">{t.profilTuEs}</span>
@@ -81,7 +82,7 @@ export function ProfilStep({ onDemarrer }: { onDemarrer: (profil: PlayerProfile)
         <label className="intro-form-labels" htmlFor="rft-age">
           <span className="label-symbol-wrapper">
             {/* eslint-disable-next-line @next/next/no-img-element -- idem. */}
-            <img className="label-symbol" src="/rft/img/symbol-age.svg" alt="" />
+            <img className="label-symbol" src={SYMBOLE_AGE} alt="" />
           </span>
           <span className="label-info">
             <span className="label-text">{t.profilTuAs}</span>

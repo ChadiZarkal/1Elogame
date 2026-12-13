@@ -89,8 +89,19 @@ function aiguillePour(questions: QuestionPublique[], choix: Choix[]): number {
  * `presentation` : le texte rendu côté serveur par `page.tsx` (voir
  * `Presentation`). Affiché tant que la partie n'a pas commencé — c'est lui que
  * Google lit —, retiré dès la première question.
+ *
+ * `quizInitial` : le questionnaire, écrit dans la page par le serveur depuis
+ * le 2026-12-13. Une requête CDN de moins par partie ; sans lui (base
+ * injoignable au rendu), il est demandé à `/api/redflagtest/quiz` comme avant.
  */
-export function Quiz({ presentation }: { presentation?: React.ReactNode } = {}) {
+export function Quiz({
+  presentation,
+  quizInitial = null,
+}: {
+  presentation?: React.ReactNode;
+  /** Le questionnaire écrit dans la page par le serveur ; `null` : à demander. */
+  quizInitial?: QuizCharge | null;
+} = {}) {
   const [phase, setPhase] = useState<Phase>('chargement');
   const [quiz, setQuiz] = useState<QuizCharge | null>(null);
   const [profil, setProfil] = useState<PlayerProfile | null>(null);
@@ -140,7 +151,28 @@ export function Quiz({ presentation }: { presentation?: React.ReactNode } = {}) 
   useEffect(() => {
     let vivant = true;
 
+    const installer = (charge: QuizCharge) => {
+      setQuiz({ questions: charge.questions, verdicts: charge.verdicts });
+
+      // Le profil du site, donné une fois pour tous les jeux.
+      const connu = getSession()?.profile ?? null;
+      if (connu) {
+        setProfil(connu);
+        entrer(charge.questions);
+      } else {
+        setPhase('profil');
+      }
+    };
+
     (async () => {
+      // Écrit dans la page : rien à demander. La promesse résolue garde le même
+      // déroulé que la réponse du réseau (l'état change après le montage).
+      if (quizInitial && quizInitial.questions.length > 0) {
+        await Promise.resolve();
+        if (vivant) installer(quizInitial);
+        return;
+      }
+
       try {
         // La langue dans l'adresse : le CDN garde une copie par langue.
         const reponse = await fetch(`/api/redflagtest/quiz?lang=${langue}`);
@@ -158,16 +190,7 @@ export function Quiz({ presentation }: { presentation?: React.ReactNode } = {}) 
           return;
         }
 
-        setQuiz({ questions: json.data.questions, verdicts: json.data.verdicts });
-
-        // Le profil du site, donné une fois pour tous les jeux.
-        const connu = getSession()?.profile ?? null;
-        if (connu) {
-          setProfil(connu);
-          entrer(json.data.questions);
-        } else {
-          setPhase('profil');
-        }
+        installer({ questions: json.data.questions, verdicts: json.data.verdicts });
       } catch {
         if (!vivant) return;
         setMessage(t.erreurConnexion);
@@ -176,7 +199,7 @@ export function Quiz({ presentation }: { presentation?: React.ReactNode } = {}) 
     })();
 
     return () => { vivant = false; };
-  }, [entrer, langue, t]);
+  }, [entrer, langue, t, quizInitial]);
 
   const demarrer = (choisi: PlayerProfile) => {
     setProfil(choisi);

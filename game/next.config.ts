@@ -1,26 +1,50 @@
 import type { NextConfig } from "next";
 import { createHash } from "crypto";
-import { readFileSync } from "fs";
+import { readFileSync, writeFileSync } from "fs";
 import path from "path";
 
+import { assemblerFeuillesRft } from "./src/lib/rft/feuillesRft";
+
 /*
- * L'empreinte des trois feuilles du Red Flag Test, calculée au build.
+ * LA FEUILLE DU RED FLAG TEST, ASSEMBLÉE ICI (2026-12-13).
  *
- * Elles sont servies depuis `public/rft/` sous une adresse fixe, et le service
- * worker sert ce genre de fichier depuis son cache avant de le rafraîchir : un
- * navigateur qui avait déjà visité le test recevait le nouveau HTML avec
- * l'ancienne feuille. Le layout du test ajoute cette empreinte à leur adresse
- * (`?v=…`) : elle change quand une feuille change, et seulement alors.
+ * Les trois feuilles de `public/rft/` et les petites images qu'elles appellent
+ * sont réunies en un seul fichier, `public/rft/feuilles.css` (ignoré par git) :
+ * neuf requêtes CDN de moins par premier visiteur du test. Le pourquoi et le
+ * comment sont dans `src/lib/rft/feuillesRft.ts`.
+ *
+ * Écrite à chaque chargement de cette configuration — `next build` comme
+ * `next dev` —, donc jamais en retard sur ses sources. Le fichier n'est
+ * réécrit que s'il a changé : plusieurs processus chargent la configuration.
+ *
+ * SON EMPREINTE
+ *   Elle est servie sous une adresse fixe, et le service worker sert ce genre
+ *   de fichier depuis son cache avant de le rafraîchir : un navigateur qui
+ *   avait déjà visité le test recevait le nouveau HTML avec l'ancienne
+ *   feuille. Le layout du test ajoute cette empreinte à son adresse (`?v=…`) :
+ *   elle change quand la feuille change, et seulement alors.
  *
  * Calculée ici plutôt qu'au rendu : les fonctions serverless de Vercel n'ont
  * pas `public/` dans leur système de fichiers, le build si.
  */
 const empreinteFeuillesRft = (() => {
-  const hash = createHash("sha256");
-  for (const fichier of ["rft/css/reset.css", "rft/css/flac.css", "rft/adapter.css"]) {
-    hash.update(readFileSync(path.join(process.cwd(), "public", fichier)));
+  const dossierPublic = path.join(process.cwd(), "public");
+  const feuille = assemblerFeuillesRft(dossierPublic);
+  const cible = path.join(dossierPublic, "rft", "feuilles.css");
+  let actuelle: string | null = null;
+  try {
+    actuelle = readFileSync(cible, "utf8");
+  } catch {
+    /* Pas encore écrite. */
   }
-  return hash.digest("hex").slice(0, 12);
+  if (actuelle !== feuille) {
+    try {
+      writeFileSync(cible, feuille);
+    } catch {
+      /* Un autre processus l'écrit au même instant, avec le même contenu. */
+    }
+  }
+  return createHash("sha256").update(feuille).digest("hex").slice(0, 12);
 })();
 
 const nextConfig: NextConfig = {
@@ -35,6 +59,12 @@ const nextConfig: NextConfig = {
   // Tree-shake barrel imports (lucide-react already optimized by default)
   experimental: {
     optimizePackageImports: ['framer-motion'],
+    /* La feuille du site écrite dans la page plutôt que servie à part : une
+       requête CDN de moins par première visite (2026-12-13, compte mis en
+       pause par Vercel pour dépassement du forfait de requêtes). Environ
+       21 Ko compressés de plus par page chargée en entier ; les navigations
+       internes, elles, ne la renvoient pas. */
+    inlineCss: true,
   },
 
   // Image optimization

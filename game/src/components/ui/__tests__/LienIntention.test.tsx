@@ -1,8 +1,7 @@
 /**
  * @file LienIntention.test.tsx
- * @description Le lien ne précharge rien tant que le visiteur ne montre pas
- * d'intention (toucher, survol, focus) ; ensuite, il rend la main au
- * comportement par défaut de Next.
+ * @description Le lien ne précharge rien, même au toucher, au survol ou au
+ * focus : un préchargement Next 16 coûte cinq requêtes de plus par clic.
  */
 
 import { describe, it, expect, vi } from 'vitest';
@@ -31,11 +30,10 @@ describe('LienIntention', () => {
     ['toucher', (el: HTMLElement) => fireEvent.touchStart(el)],
     ['survol', (el: HTMLElement) => fireEvent.mouseEnter(el)],
     ['focus', (el: HTMLElement) => fireEvent.focus(el)],
-  ])('précharge dès l’intention (%s)', (_, geste) => {
+  ])('ne précharge pas non plus à l’intention (%s)', (_, geste) => {
     render(<LienIntention href="/jeu">Jouer</LienIntention>);
     geste(screen.getByText('Jouer'));
-    // `null` : le comportement par défaut de Next, qui précharge.
-    expect(dernier()).toBeNull();
+    expect(dernier()).toBe(false);
   });
 
   it('garde les gestionnaires passés par l’appelant', () => {
