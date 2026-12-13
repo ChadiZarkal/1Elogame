@@ -12,6 +12,11 @@ import { alternances } from '@/lib/i18n/alternances';
  * donc besoin d'aucune retouche, et remplacer la feuille par une version plus
  * récente est une simple écrasure, jamais une fusion.
  *
+ * Depuis le 2026-12-13, le navigateur ne les reçoit plus séparément : elles
+ * sont mises bout à bout au build dans `public/rft/feuilles.css`, avec leurs
+ * petites images incluses (`src/lib/rft/feuillesRft.ts`). Les originaux, eux,
+ * ne bougent pas.
+ *
  * Chargées en `<link>` plutôt qu'importées : un import ferait réécrire les URL
  * d'assets par Next, et la copie cesserait d'être conforme. Comme les balises
  * vivent dans ce layout, la feuille ne s'applique qu'aux routes

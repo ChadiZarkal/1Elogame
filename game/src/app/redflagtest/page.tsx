@@ -12,7 +12,17 @@
  */
 
 import { PageTest } from './PageTest';
+import { quizPourLaPage } from '@/lib/rft/quizPublic';
+import { withPrerenderTimeout } from '@/lib/prerenderTimeout';
 
-export default function RedflagtestPage() {
-  return <PageTest langue="fr" />;
+/**
+ * Le questionnaire est écrit dans la page (2026-12-13) : le navigateur ne le
+ * redemande plus à `/api/redflagtest/quiz`, une requête CDN de moins par
+ * partie. Relu toutes les cinq minutes, comme le faisait le cache de la route :
+ * une question modifiée dans l'admin met au plus ce temps à apparaître.
+ */
+export const revalidate = 300;
+
+export default async function RedflagtestPage() {
+  return <PageTest langue="fr" quizInitial={await quizPourLaPage('fr', withPrerenderTimeout)} />;
 }

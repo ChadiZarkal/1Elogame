@@ -1,27 +1,23 @@
 /**
  * @module redflagtest/FeuillesRft
- * Les trois feuilles du Red Flag Test, partagées par la version française
+ * La feuille du Red Flag Test, partagée par la version française
  * (`app/redflagtest/layout.tsx`) et la version anglaise
- * (`app/en/redflagtest/layout.tsx`). Le pourquoi des `<link>` et de
+ * (`app/en/redflagtest/layout.tsx`). Le pourquoi du `<link>` et de
  * l'empreinte est écrit dans le layout français.
+ *
+ * Une seule feuille depuis le 2026-12-13 : `public/rft/feuilles.css`, assemblée
+ * au build depuis les trois d'origine (`src/lib/rft/feuillesRft.ts`). Trois
+ * feuilles et six images de moins à demander au CDN par premier visiteur.
  */
 
-/** L'empreinte du contenu des trois feuilles, calculée au build (`next.config.ts`). */
+/** L'empreinte du contenu de la feuille, calculée au build (`next.config.ts`). */
 const VERSION_FEUILLES = process.env.RFT_VERSION_FEUILLES ?? 'dev';
 
-const feuille = (chemin: string) => `${chemin}?v=${VERSION_FEUILLES}`;
+export const ADRESSE_FEUILLE_RFT = `/rft/feuilles.css?v=${VERSION_FEUILLES}`;
 
 export function FeuillesRft() {
-  return (
-    <>
-      {/* Des <link> et non des imports, délibérément : un import ferait
-          réécrire les URL d'assets par Next, or tout l'intérêt est que la
-          feuille de référence reste identique à l'octet près. */}
-      <link rel="stylesheet" href={feuille('/rft/css/reset.css')} />
-      <link rel="stylesheet" href={feuille('/rft/css/flac.css')} />
-      {/* La nôtre : elle répare ce que l'application hôte casse. Voir l'en-tête
-          du fichier. */}
-      <link rel="stylesheet" href={feuille('/rft/adapter.css')} />
-    </>
-  );
+  /* Un <link> et non un import, délibérément : un import ferait réécrire les
+     URL d'assets par Next et mêlerait la feuille à celle du site, alors
+     qu'elle ne doit s'appliquer qu'aux routes du test. */
+  return <link rel="stylesheet" href={ADRESSE_FEUILLE_RFT} />;
 }

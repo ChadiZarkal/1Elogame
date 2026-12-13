@@ -43,3 +43,4 @@ yarn-error.log*
 /screenshots/
 next-env.d.ts
 .env*.local
+public/rft/feuilles.css

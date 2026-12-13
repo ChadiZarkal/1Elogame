@@ -8,6 +8,7 @@ import { Quiz } from './Quiz';
 import { BadgeModeTest } from './BadgeModeTest';
 import { FAQ_RFT_EN, Presentation } from './Presentation';
 import type { Langue } from '@/lib/i18n/langue';
+import type { QuizInitial } from '@/lib/rft/quizPublic';
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://redorgreen.fr';
 
@@ -63,7 +64,7 @@ function RedflagtestJsonLd({ langue }: { langue: Langue }) {
 }
 
 /** La page du test, dans les deux langues (`/redflagtest`, `/en/redflagtest`). */
-export function PageTest({ langue }: { langue: Langue }) {
+export function PageTest({ langue, quizInitial = null }: { langue: Langue; quizInitial?: QuizInitial | null }) {
   return (
     <main className="main-container redflagtest" id="main-content">
       <div className="client-container">
@@ -81,7 +82,7 @@ export function PageTest({ langue }: { langue: Langue }) {
             {langue === 'en' ? 'Red Flag Test: am I a red flag?' : 'Red Flag Test'}
           </h1>
         </header>
-        <Quiz presentation={<Presentation langue={langue} />} />
+        <Quiz presentation={<Presentation langue={langue} />} quizInitial={quizInitial} />
         <BadgeModeTest />
         <RedflagtestJsonLd langue={langue} />
       </div>
