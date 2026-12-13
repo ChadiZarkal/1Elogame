@@ -49,6 +49,10 @@ vi.mock('@/lib/mockData', () => ({
   recordMockVote: vi.fn(),
 }));
 
+vi.mock('@/lib/jeu/choisirDuel', () => ({
+  choisirDuel: vi.fn(),
+}));
+
 vi.mock('@/lib/supabase', () => ({
   createServerClient: vi.fn(),
   typedInsert: vi.fn(),
@@ -77,6 +81,44 @@ describe('POST /api/vote', () => {
   };
 
   describe('mock mode', () => {
+    // Une requête par duel au lieu de deux (Vercel facture chaque requête).
+    it('rapporte le duel d’après quand le vote joint ses paramètres', async () => {
+      const { POST } = await import('@/app/api/vote/route');
+      const { choisirDuel } = await import('@/lib/jeu/choisirDuel');
+      const duel = { elementA: { id: 'x' }, elementB: { id: 'y' }, allExhausted: false };
+      vi.mocked(choisirDuel).mockResolvedValue({ ok: true, data: duel } as never);
+
+      const response = await POST(makeRequest({ ...validBody, suivant: 'seenDuels=a-b&age=19-22&lang=en' }));
+      const json = await response.json();
+
+      expect(json.data.winner.id).toBe('w1');
+      expect(json.data.suivant).toEqual(duel);
+      const params = vi.mocked(choisirDuel).mock.calls[0][0];
+      expect(params.get('seenDuels')).toBe('a-b');
+      expect(params.get('lang')).toBe('en');
+    });
+
+    it('enregistre le vote même si le choix du duel d’après échoue', async () => {
+      const { POST } = await import('@/app/api/vote/route');
+      const { choisirDuel } = await import('@/lib/jeu/choisirDuel');
+      vi.mocked(choisirDuel).mockRejectedValue(new Error('base indisponible'));
+
+      const response = await POST(makeRequest({ ...validBody, suivant: 'age=19-22' }));
+      const json = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(json.data.winner.id).toBe('w1');
+      expect(json.data.suivant).toBeNull();
+    });
+
+    it('ne cherche aucun duel sans paramètres `suivant` (anciens onglets)', async () => {
+      const { POST } = await import('@/app/api/vote/route');
+      const { choisirDuel } = await import('@/lib/jeu/choisirDuel');
+      const json = await (await POST(makeRequest(validBody))).json();
+      expect(json.data).not.toHaveProperty('suivant');
+      expect(choisirDuel).not.toHaveBeenCalled();
+    });
+
     it('enregistre un vote et retourne les pourcentages', async () => {
       const { POST } = await import('@/app/api/vote/route');
       const response = await POST(makeRequest(validBody));

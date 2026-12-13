@@ -77,22 +77,37 @@ async function fetchStatements(count: number, excludeIds: string[], langue: Lang
   return ((await res.json()).data ?? []) as DixMaisStatement[];
 }
 
-/** Tir et oubli : une note perdue ne doit jamais interrompre une partie. */
-function sendNote(statementId: string, sessionId: string, note: number, profile: PlayerProfile | null) {
-  if (!ENREGISTRER_NOTES) return;
+/** Une note jugée, en attente d'envoi avec les autres notes du profil. */
+interface NoteEnAttente {
+  statement_id: string;
+  note: number;
+}
+
+/**
+ * Envoie d'un coup les notes en attente. Tir et oubli : une note perdue ne
+ * doit jamais interrompre une partie.
+ *
+ * UNE REQUÊTE PAR PROFIL (2026-12-13)
+ *   Chaque note partait seule : sept requêtes par profil jugé. Vercel facture
+ *   chaque requête et a mis le compte en pause pour dépassement. Les notes
+ *   d'un profil partent maintenant ensemble, à la dernière, ou plus tôt si le
+ *   joueur quitte la page ou recommence (voir `useDixMais`). En base, rien ne
+ *   change : une ligne par note.
+ */
+function envoyerNotes(notes: NoteEnAttente[], sessionId: string, profile: PlayerProfile | null) {
+  if (!ENREGISTRER_NOTES || notes.length === 0) return;
   fetch('/api/dixmais/note', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    // `keepalive` : la dernière note d'un profil part juste avant l'écran de
-    // verdict, parfois juste avant que le joueur ne quitte la page.
+    // `keepalive` : les notes d'un profil partent juste avant l'écran de
+    // verdict, ou au moment où le joueur quitte la page.
     keepalive: true,
     body: JSON.stringify({
-      statement_id: statementId,
       session_id: sessionId,
-      note,
       // Le profil vient de l'enregistrement partagé avec les autres jeux.
       sex: profile?.sex ?? null,
       age: profile?.age ?? null,
+      notes,
     }),
   }).catch(() => null);
 }
@@ -164,6 +179,29 @@ export function useDixMais() {
   const recentEndings = useRef<string[]>([]);
   const profileNumberRef = useRef(0);
   const profileRef = useRef<PlayerProfile | null>(null);
+  /** Les notes du profil en cours, pas encore envoyées. */
+  const enAttente = useRef<NoteEnAttente[]>([]);
+
+  /** Envoie les notes en attente, et les oublie. */
+  const viderNotes = useCallback(() => {
+    const notes = enAttente.current;
+    enAttente.current = [];
+    envoyerNotes(notes, sessionId.current, profileRef.current);
+  }, []);
+
+  /* Un joueur qui quitte la page (onglet fermé, autre appli) en plein profil :
+     ses notes déjà posées partent quand même. `visibilitychange` est
+     l'événement que les navigateurs mobiles déclenchent de façon fiable. */
+  useEffect(() => {
+    const quand = () => { if (document.visibilityState === 'hidden') viderNotes(); };
+    document.addEventListener('visibilitychange', quand);
+    window.addEventListener('pagehide', viderNotes);
+    return () => {
+      document.removeEventListener('visibilitychange', quand);
+      window.removeEventListener('pagehide', viderNotes);
+      viderNotes();
+    };
+  }, [viderNotes]);
 
   useEffect(() => { phaseRef.current = phase; }, [phase]);
 
@@ -275,7 +313,7 @@ export function useDixMais() {
     const moyenne = moyenneDe(notes);
 
     seenIds.current = [...seenIds.current, statement.id].slice(-MAX_SEEN);
-    sendNote(statement.id, sessionId.current, note, profileRef.current);
+    enAttente.current.push({ statement_id: statement.id, note });
 
     if (note === 0) haptics.error();
     else if (note <= 3) haptics.success();
@@ -285,6 +323,8 @@ export function useDixMais() {
     if (note <= 2) setShock((n) => n + 1);
 
     const isLast = round.index >= round.statements.length - 1;
+    // Le profil est jugé : ses notes partent ensemble, en une requête.
+    if (isLast) viderNotes();
 
     timer.current = setTimeout(() => {
       setFlash(null);
@@ -305,9 +345,10 @@ export function useDixMais() {
         applyDraft(START_SCORE);
       }
     }, COMMIT_MS);
-  }, [round, haptics, dismissCoach, applyDraft, langue]);
+  }, [round, haptics, dismissCoach, applyDraft, langue, viderNotes]);
 
   const restart = useCallback(() => {
+    viderNotes();
     runId.current += 1;
     if (timer.current) clearTimeout(timer.current);
     locked.current = false;
@@ -321,7 +362,7 @@ export function useDixMais() {
     setLoadFailed(false);
     applyDraft(START_SCORE);
     setPhase('intro');
-  }, [applyDraft]);
+  }, [applyDraft, viderNotes]);
 
   const openReport = useCallback(() => setPhase('report'), []);
   /** Identifiant de la session, lu à la demande : le bilan l'envoie pour que

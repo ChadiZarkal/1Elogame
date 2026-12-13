@@ -147,16 +147,38 @@ describe('useDixMais — chaque révélation se note seule', () => {
 });
 
 describe('useDixMais — chaque note part au serveur', () => {
-  it('envoie chaque note, avec le profil, à la route des notes', async () => {
+  it('envoie les sept notes d’un profil ensemble, en une requête, avec le profil', async () => {
     expect(ENREGISTRER_NOTES).toBe(true);
     const { result } = await enPartie();
     vi.useFakeTimers();
     [4, 0, 13, 7, 15].forEach((n) => noter(result, n));
 
-    const notes = appels.filter((a) => a.url === '/api/dixmais/note');
-    expect(notes.map((a) => a.body?.note)).toEqual([4, 0, 13, 7, 15]);
-    expect(notes[0].body).toMatchObject({ statement_id: 'stmt-0', sex: 'femme', age: '19-22' });
-    expect(typeof notes[0].body?.session_id).toBe('string');
+    // Profil pas encore fini : rien n'est parti.
+    expect(appels.filter((a) => a.url === '/api/dixmais/note')).toHaveLength(0);
+
+    [9, 11].forEach((n) => noter(result, n));
+    const envois = appels.filter((a) => a.url === '/api/dixmais/note');
+    expect(envois).toHaveLength(1);
+    expect(envois[0].body).toMatchObject({ sex: 'femme', age: '19-22' });
+    expect(typeof envois[0].body?.session_id).toBe('string');
+    const notes = envois[0].body?.notes as { statement_id: string; note: number }[];
+    expect(notes.map((n) => n.note)).toEqual([4, 0, 13, 7, 15, 9, 11]);
+    expect(notes[0].statement_id).toBe('stmt-0');
+  });
+
+  it('envoie les notes déjà posées quand le joueur quitte la page', async () => {
+    const { result } = await enPartie();
+    vi.useFakeTimers();
+    [4, 0].forEach((n) => noter(result, n));
+
+    window.dispatchEvent(new Event('pagehide'));
+    const envois = appels.filter((a) => a.url === '/api/dixmais/note');
+    expect(envois).toHaveLength(1);
+    expect((envois[0].body?.notes as unknown[]).length).toBe(2);
+
+    // Rien n'est envoyé deux fois.
+    window.dispatchEvent(new Event('pagehide'));
+    expect(appels.filter((a) => a.url === '/api/dixmais/note')).toHaveLength(1);
   });
 
   // Les votes de l'ancienne mécanique mesuraient autre chose (une note

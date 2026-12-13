@@ -127,7 +127,11 @@ const nextConfig: NextConfig = {
            `must-revalidate` laisse le cache servir vite mais revalider. */
         source: '/manifest.json',
         headers: [
-          { key: 'Cache-Control', value: 'public, max-age=3600, must-revalidate' },
+          /* Une journée plutôt qu'une heure (2026-12-13) : Chrome sur Android
+             relit le manifeste à chaque page ouverte pour savoir si le site
+             peut s'installer, et chaque relecture était une requête CDN
+             facturée. Un manifeste modifié met au plus un jour à arriver. */
+          { key: 'Cache-Control', value: 'public, max-age=86400, must-revalidate' },
         ],
       },
       {
